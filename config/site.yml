@@ -39,10 +39,15 @@ budget:
   default_drink_price: 5000
 
 selection:                   # 수집 대상 선정
-  max_restaurants: 220       # 채점·화면 노출 상한
-  max_zone1: 120             # Zone 1은 인기도와 무관하게 우선 포함
+  max_restaurants: 220       # (예전 방식 상한 — 지금은 new_per_month로 매달 늘림)
+  max_zone1: 120             # (예전 방식 — public 모드 전수 목록 상한의 기본값으로만 사용)
+  license_all_within_m: 2500 # 현장 반경 2.5km 안은 영업 중 일반음식점을 빠짐없이 싣는다 (천현·교산·춘궁·창우·신장 일대)
+  license_all_max: 220       # 위 전수 목록 상한 (가까운 순)
+  new_first_run: 250         # 첫 실행(AI 채점 기록 없음) 때만 크게 발굴. 무료 검색 한도(900) 안에서 자동으로 줄어듦
+  new_per_month: 40          # 매달 새로 발굴해 채점할 식당 수 (웹 언급 많은 집 → 가까운 집 순). 한 번 채점한 집은 계속 유지되어 목록이 늘어남
+  curated_keep_months: 6     # 직접 조사로 별점 근거(2건+)가 있는 집은 조사 후 6개월 동안 검색·AI 채점 생략 (0 = 매달 채점)
   exclude_category_keywords: ["까페", "카페", "키즈", "라이브", "감성주점", "이동조리", "출장조리", "제과", "떡"]
-  discovery_queries:         # Zone 2·3 인기도: 아래 검색 결과에 이름이 많이 나온 식당 우선 (Tavily 1회씩)
+  discovery_queries:         # 새 식당 발굴: 아래 검색 결과에 이름이 많이 나온 식당을 먼저 채점 (매달 Tavily 1회씩)
     - "하남 미사역 점심 맛집"
     - "미사 맛집 추천 직장인 점심"
     - "하남 덕풍동 신장동 맛집"
@@ -55,10 +60,14 @@ selection:                   # 수집 대상 선정
     - "팔당 맛집"
     - "하남 천현동 교산 맛집"
     - "하남 고기집 회식"
+    - "하남검단산역 맛집"
+    - "하남 창우동 검단산 맛집"
+    - "하남 상산곡동 춘궁동 맛집"
+    - "하남 회 매운탕 맛집"
   locality_tokens: ["하남", "미사", "감일", "교산", "천현", "덕풍", "신장", "창우", "풍산", "춘궁", "위례", "팔당", "망월", "선동", "감북", "초이"]
 
 sources:
-  tavily: true
+  tavily: false              # Tavily 미사용 — 근거는 Claude 웹 검색(llm.web_search)으로 직접 찾음. Tavily로 되돌리려면 true
   staff_sheet: false         # 직원 리뷰 백엔드 (나중에 추가 시 true + GAS_URL·GAS_EXPORT_TOKEN)
 
 tavily:
@@ -86,19 +95,27 @@ weights:
   min_tip_sources: 1         # 인사이더 팁 노출 최소 근거 수
   ad_hidden_ratio: 0.7       # 광고 비율 이 이상 + 직원 리뷰 0건 → 숨김
 
-grades: { three: 90, two: 80, one: 70 }
+grades: { three: 86, two: 80, one: 70 }   # S = 상위권(86점+). 직접 조사 평가가 보수적이라 90 기준이면 S가 1곳뿐이어서 조정
 
 party:                       # 회식 평가 (점심 등급과 별도) — 인원·1인 예산은 현장 기준에 맞게 고쳐 쓰세요
   team: { n: 4,  total: 100000, food_servings_per_person: 1.5, drink: normal }   # 팀 회식 — 팀 전체 10만 원선 (1인 한도 = 10만 ÷ 인원). 인원은 화면에서 바꿔 계산
   all:  { n: 25, per_person: 40000, food_servings_per_person: 1.5, drink: normal, soft: true }   # 전체 회식 — 상한 없음, 1인 4만 원은 '눈치선' 참고값, 단체석+홀 필수. n은 기본값이고 화면에서 예상 인원 입력
 
 display:
-  hide_unexplored: true      # 후기 2건 미만(미개척)은 화면에서 뺌. 다음 달 후기가 쌓이면 자동으로 다시 나타남
+  hide_unexplored: except_near    # 후기 2건 미만(미개척)은 화면에서 뺌. 단 현장 반경(license_all_within_m) 안은 인허가 식당 전체를 별점 없이 보여 줌
 
 llm:
-  model: "claude-haiku-5-5"
-  max_tokens: 1400
-  use_batch_api: true        # Message Batches (요금 50% 할인, 처리 수 분~수십 분)
+  enabled: false             # 꺼 둠 — 후보는 export로 받아 대화창에서 직접 조사해 curated.yml로 반영. true = Claude API 채점 사용
+  web_search:                # 공공데이터 식당 정보만 주고 Claude가 직접 검색해 바로 채점 (Tavily 대체)
+    enabled: true
+    tool: web_search_20260318  # 검색 결과를 코드로 걸러 필요한 부분만 읽음(입력 토큰 절약). 오류 나면 web_search_20250305
+    max_uses: 3              # 식당당 검색 상한 (검색 1회 $0.01 + 결과 토큰)
+    max_tokens: 6000
+    concurrency: 4           # 일반 호출 동시 처리 수 (첫 실행 250곳을 시간 안에 끝내려고)
+    refresh_months: 6        # 같은 식당은 6개월 동안 다시 검색하지 않음(캐시)
+  model: "claude-sonnet-5-5"     # 요약 품질 우선 (Batch 기준 월 약 $4 이하). 비용 줄이려면 "claude-haiku-5-5"
+  max_tokens: 2500           # Sonnet 5.5가 도구 호출 전 생각(thinking)을 쓸 수 있어 여유
+  use_batch_api: after_first # 첫 실행(이 모델로 채점 기록 없음)은 일반 호출로 바로 받고, 다음 달부터 Batch(요금 50% 할인). true = 항상 Batch, false = 항상 일반
   batch_timeout_min: 120     # 초과 시 남은 건 일반 호출로 처리
   prompt_version: "screen_v1"
 
